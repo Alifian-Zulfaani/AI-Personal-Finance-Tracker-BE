@@ -19,7 +19,7 @@ const CATEGORIES = [
 
 export async function categorizeTx(description: string): Promise<string> {
   try {
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
 
     const prompt = `Kamu adalah sistem kategorisasi transaksi keuangan di Indonesia.
 Berdasarkan deskripsi transaksi berikut, tentukan kategori yang paling sesuai.
@@ -65,7 +65,7 @@ export async function chatWithAI(
   transactions: Transaction[]
 ): Promise<string> {
   try {
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
 
     // Format transaction data for context
     const txSummary = transactions.length > 0
@@ -130,6 +130,6 @@ Aturan:
     return result.response.text();
   } catch (error) {
     console.error('AI chat error:', error);
-    return 'Maaf, terjadi kesalahan saat memproses pesan Anda. Silakan coba lagi nanti. 🙏';
+    throw error;
   }
 }

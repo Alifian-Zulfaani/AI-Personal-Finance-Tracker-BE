@@ -46,7 +46,34 @@ export const chat = async (req: AuthRequest, res: Response): Promise<void> => {
       });
     }
 
-    // Save user message
+    // Get user's transaction data for context
+    const recentTransactions = await prisma.transaction.findMany({
+      where: { userId },
+      orderBy: { date: 'desc' },
+      take: 50,
+    });
+
+    // Build conversation history, ensuring valid structure
+    const history: { role: 'user' | 'model', content: string }[] = [];
+    session.messages.forEach((msg) => {
+      const mappedRole = msg.role.toLowerCase() === 'user' ? 'user' : 'model';
+      // Gemini requires alternating roles, so filter out consecutive identical roles just in case
+      if (history.length > 0 && history[history.length - 1].role === mappedRole) {
+          history[history.length - 1].content += '\n' + msg.content;
+      } else {
+          history.push({ role: mappedRole, content: msg.content });
+      }
+    });
+
+    // Ensure history ends with 'model' if it's not empty, otherwise Gemini startChat might crash when we sendMessage (which is implicitly 'user')
+    if (history.length > 0 && history[history.length - 1].role === 'user') {
+      history.push({ role: 'model', content: 'Baik, saya mengerti. Ada hal lain yang ingin ditambahkan?' });
+    }
+
+    // Get AI response
+    const aiResponse = await chatWithAI(message, history, recentTransactions);
+
+    // Save BOTH messages ONLY if AI succeeds to prevent database pollution
     await prisma.chatMessage.create({
       data: {
         sessionId: session.id,
@@ -55,23 +82,6 @@ export const chat = async (req: AuthRequest, res: Response): Promise<void> => {
       },
     });
 
-    // Get user's transaction data for context
-    const recentTransactions = await prisma.transaction.findMany({
-      where: { userId },
-      orderBy: { date: 'desc' },
-      take: 50,
-    });
-
-    // Build conversation history
-    const history = session.messages.map((msg) => ({
-      role: msg.role.toLowerCase() as 'user' | 'model',
-      content: msg.content,
-    }));
-
-    // Get AI response
-    const aiResponse = await chatWithAI(message, history, recentTransactions);
-
-    // Save AI response
     await prisma.chatMessage.create({
       data: {
         sessionId: session.id,
@@ -87,8 +97,31 @@ export const chat = async (req: AuthRequest, res: Response): Promise<void> => {
         message: aiResponse,
       },
     });
-  } catch (error) {
+  } catch (error: any) {
     console.error('Chat error:', error);
+    try {
+      require('fs').appendFileSync('ai_error_log.txt', new Date().toISOString() + ' ERROR: ' + (error.stack || error.message || String(error)) + '\n\nFull error object: ' + JSON.stringify(error) + '\n\n');
+    } catch (e) {}
+
+    const isRateLimit = error?.status === 429 || error?.message?.includes('429');
+    const isServiceUnavailable = error?.status === 503 || error?.message?.includes('503');
+
+    if (isRateLimit) {
+      res.status(429).json({
+        success: false,
+        message: 'Limit API tercapai. Mohon tunggu beberapa saat dan coba lagi.',
+      });
+      return;
+    }
+
+    if (isServiceUnavailable) {
+      res.status(503).json({
+        success: false,
+        message: 'Server AI sedang sibuk (high demand). Mohon coba beberapa saat lagi.',
+      });
+      return;
+    }
+
     res.status(500).json({
       success: false,
       message: 'Terjadi kesalahan saat memproses pesan.',
