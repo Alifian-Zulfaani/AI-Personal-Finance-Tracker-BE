@@ -44,7 +44,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
     const token = jwt.sign(
       { userId: user.id },
       process.env.JWT_SECRET!,
-      { expiresIn: (process.env.JWT_EXPIRES_IN || '7d') as string & jwt.SignOptions['expiresIn'] }
+      { expiresIn: (process.env.JWT_EXPIRES_IN || '3d') as string & jwt.SignOptions['expiresIn'] }
     );
 
     res.status(201).json({
