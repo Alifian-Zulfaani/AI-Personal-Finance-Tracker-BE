@@ -1,6 +1,39 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
+function getGenAI(): GoogleGenerativeAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not defined');
+  }
+  return new GoogleGenerativeAI(apiKey);
+}
+
+const CATEGORIZE_PRIMARY_MODEL =
+  process.env.GEMINI_CATEGORIZE_MODEL?.trim() || 'gemini-3.5-flash-lite';
+const CHAT_PRIMARY_MODEL =
+  process.env.GEMINI_CHAT_MODEL?.trim() || 'gemini-4-hydrogen';
+const CHAT_FALLBACK_MODEL =
+  process.env.GEMINI_CHAT_FALLBACK_MODEL?.trim() || 'gemini-3.5-flash-lite';
+
+function buildModelChain(models: string[]): string[] {
+  return [...new Set(models.map((m) => m.trim()).filter(Boolean))];
+}
+
+function isRetryableModelError(error: any): boolean {
+  const status = error?.status;
+  const message = String(error?.message || '');
+  return (
+    status === 429 ||
+    status === 503 ||
+    status === 404 ||
+    message.includes('429') ||
+    message.includes('503') ||
+    message.includes('Service Unavailable') ||
+    message.includes('high demand') ||
+    message.includes('Quota') ||
+    message.includes('not found')
+  );
+}
 
 const CATEGORIES = [
   'Makanan & Minuman',
@@ -18,10 +51,8 @@ const CATEGORIES = [
 ];
 
 export async function categorizeTx(description: string): Promise<string> {
-  try {
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
-
-    const prompt = `Kamu adalah sistem kategorisasi transaksi keuangan di Indonesia.
+  const models = buildModelChain([CATEGORIZE_PRIMARY_MODEL, 'gemini-flash-latest']);
+  const prompt = `Kamu adalah sistem kategorisasi transaksi keuangan di Indonesia.
 Berdasarkan deskripsi transaksi berikut, tentukan kategori yang paling sesuai.
 
 Kategori yang tersedia:
@@ -31,19 +62,30 @@ Deskripsi transaksi: "${description}"
 
 Jawab HANYA dengan nama kategori yang sesuai, tanpa penjelasan tambahan.`;
 
-    const result = await model.generateContent(prompt);
-    const response = result.response.text().trim();
+  for (let i = 0; i < models.length; i++) {
+    const modelName = models[i];
+    try {
+      const model = getGenAI().getGenerativeModel({ model: modelName });
+      const result = await model.generateContent(prompt);
+      const response = result.response.text().trim();
 
-    // Validate the response is a valid category
-    const matchedCategory = CATEGORIES.find(
-      (c) => c.toLowerCase() === response.toLowerCase()
-    );
+      const matchedCategory = CATEGORIES.find(
+        (c) => c.toLowerCase() === response.toLowerCase()
+      );
 
-    return matchedCategory || 'Lainnya';
-  } catch (error) {
-    console.error('AI categorize error:', error);
-    return 'Lainnya';
+      return matchedCategory || 'Lainnya';
+    } catch (error) {
+      const hasNext = i < models.length - 1;
+      if (hasNext && isRetryableModelError(error)) {
+        console.warn(`⚠️ AI categorize fallback from ${modelName} -> ${models[i + 1]}`);
+        continue;
+      }
+      console.error('AI categorize error:', error);
+      return 'Lainnya';
+    }
   }
+
+  return 'Lainnya';
 }
 
 interface ChatMessage {
@@ -110,23 +152,45 @@ Aturan:
 5. Gunakan emoji sesekali agar percakapan lebih menarik
 6. Jika pengguna bertanya tentang data spesifik, rujuk ke data transaksi yang tersedia`;
 
-    const model = genAI.getGenerativeModel({
-      model: 'gemini-2.5-flash',
-      systemInstruction: systemPrompt,
-    });
-
     // Build chat history for Gemini (must start with 'user' if non-empty)
     const chatHistory = history.map((msg) => ({
       role: msg.role === 'user' ? 'user' as const : 'model' as const,
       parts: [{ text: msg.content }],
     }));
 
-    const chat = model.startChat({
-      history: chatHistory,
-    });
+    const models = buildModelChain([
+      CHAT_PRIMARY_MODEL,
+      CHAT_FALLBACK_MODEL,
+      'gemini-flash-latest',
+    ]);
 
-    const result = await chat.sendMessage(userMessage);
-    return result.response.text();
+    let lastError: unknown;
+    for (let i = 0; i < models.length; i++) {
+      const modelName = models[i];
+      try {
+        const model = getGenAI().getGenerativeModel({
+          model: modelName,
+          systemInstruction: systemPrompt,
+        });
+
+        const chat = model.startChat({
+          history: chatHistory,
+        });
+
+        const result = await chat.sendMessage(userMessage);
+        return result.response.text();
+      } catch (error) {
+        lastError = error;
+        const hasNext = i < models.length - 1;
+        if (hasNext && isRetryableModelError(error)) {
+          console.warn(`⚠️ AI chat fallback from ${modelName} -> ${models[i + 1]}`);
+          continue;
+        }
+        throw error;
+      }
+    }
+
+    throw lastError;
   } catch (error) {
     console.error('AI chat error:', error);
     throw error;
