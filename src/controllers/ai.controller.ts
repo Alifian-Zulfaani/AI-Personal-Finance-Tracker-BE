@@ -210,3 +210,60 @@ export const getChatMessages = async (req: AuthRequest, res: Response): Promise<
     });
   }
 };
+
+export const deleteChatSession = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.userId!;
+    const sessionId = req.params.sessionId as string;
+
+    const existing = await prisma.chatSession.findFirst({
+      where: { id: sessionId, userId },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      res.status(404).json({
+        success: false,
+        message: 'Sesi percakapan tidak ditemukan.',
+      });
+      return;
+    }
+
+    await prisma.chatSession.delete({
+      where: { id: sessionId },
+    });
+
+    res.json({
+      success: true,
+      message: 'Riwayat percakapan berhasil dihapus!',
+    });
+  } catch (error) {
+    console.error('Delete chat session error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Terjadi kesalahan saat menghapus riwayat percakapan.',
+    });
+  }
+};
+
+export const clearChatSessions = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.userId!;
+
+    const result = await prisma.chatSession.deleteMany({
+      where: { userId },
+    });
+
+    res.json({
+      success: true,
+      message: `${result.count} riwayat percakapan berhasil dihapus.`,
+      data: { deletedCount: result.count },
+    });
+  } catch (error) {
+    console.error('Clear chat sessions error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Terjadi kesalahan saat menghapus seluruh riwayat percakapan.',
+    });
+  }
+};

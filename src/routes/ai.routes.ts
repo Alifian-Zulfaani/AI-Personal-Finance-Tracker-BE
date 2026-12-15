@@ -4,6 +4,8 @@ import {
   chat,
   getChatSessions,
   getChatMessages,
+  deleteChatSession,
+  clearChatSessions,
 } from '../controllers/ai.controller';
 import { authenticate } from '../middleware/auth';
 import { validate } from '../middleware/validate';
@@ -30,7 +32,13 @@ router.post('/chat', aiLimiter, validate(chatMessageSchema), chat);
 // GET /api/ai/chat/sessions
 router.get('/chat/sessions', getChatSessions);
 
+// DELETE /api/ai/chat/sessions
+router.delete('/chat/sessions', clearChatSessions);
+
 // GET /api/ai/chat/sessions/:sessionId
 router.get('/chat/sessions/:sessionId', getChatMessages);
+
+// DELETE /api/ai/chat/sessions/:sessionId
+router.delete('/chat/sessions/:sessionId', deleteChatSession);
 
 export default router;
