@@ -6,10 +6,21 @@ import { PrismaClient } from '@prisma/client';
 // Load environment variables
 dotenv.config();
 
-// Import routes
+// Validate critical environment variables at startup
+if (!process.env.JWT_SECRET) {
+  console.error('❌ Fatal: JWT_SECRET environment variable is not defined.');
+  process.exit(1);
+}
+if (!process.env.DATABASE_URL) {
+  console.error('❌ Fatal: DATABASE_URL environment variable is not defined.');
+  process.exit(1);
+}
+
+// Import routes & middleware
 import authRoutes from './routes/auth.routes';
 import transactionRoutes from './routes/transaction.routes';
 import aiRoutes from './routes/ai.routes';
+import { securityHeaders } from './middleware/security';
 
 // Initialize Express app
 const app = express();
@@ -18,20 +29,42 @@ const PORT = process.env.PORT || 5000;
 // Initialize Prisma Client
 export const prisma = new PrismaClient();
 
+// Configure CORS origins
+const configuredOrigins = (process.env.CLIENT_URL || 'http://localhost:3000')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+const isDev = process.env.NODE_ENV !== 'production';
+const localOriginPattern = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
 // Middleware
+app.disable('x-powered-by');
+app.use(securityHeaders);
 app.use(cors({
-  origin: process.env.CLIENT_URL || 'http://localhost:3000',
+  origin: (origin, callback) => {
+    // Allow requests without Origin (e.g. curl, mobile apps, server-to-server)
+    if (!origin) {
+      callback(null, true);
+      return;
+    }
+    if (configuredOrigins.includes(origin) || (isDev && localOriginPattern.test(origin))) {
+      callback(null, true);
+      return;
+    }
+    callback(new Error(`Origin ${origin} tidak diizinkan oleh CORS`));
+  },
   credentials: true,
 }));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // Health check
 app.get('/api/health', (_req, res) => {
-  res.json({ 
-    status: 'ok', 
+  res.json({
+    status: 'ok',
     message: 'AI Finance Tracker API is running',
-    timestamp: new Date().toISOString()
+    timestamp: new Date().toISOString(),
   });
 });
 
@@ -49,12 +82,27 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
   });
 });
 
+async function connectWithRetry(retries = 3, delayMs = 2000): Promise<void> {
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      await prisma.$connect();
+      return;
+    } catch (error) {
+      console.error(`⚠️ Database connection attempt ${attempt}/${retries} failed.`);
+      if (attempt === retries) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
 // Start server
 async function main() {
   try {
-    await prisma.$connect();
+    await connectWithRetry();
     console.log('✅ Database connected successfully');
-    
+
     app.listen(PORT, () => {
       console.log(`🚀 Server is running on http://localhost:${PORT}`);
     });

@@ -1,24 +1,29 @@
 import { PrismaClient, TransactionType } from '@prisma/client';
+import * as bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
 
 async function main() {
   console.log('Memulai seeder untuk data Indonesia...');
 
-  // 1. Cari user yang sudah ada, atau buat baru jika kosong
-  let user = await prisma.user.findFirst();
+  // 1. Cari atau buat khusus user demo agar tidak menimpa data user asli
+  const demoEmail = 'demo@example.com';
+  let user = await prisma.user.findUnique({
+    where: { email: demoEmail },
+  });
 
   if (!user) {
+    const hashedPassword = await bcrypt.hash('demo1234', 12);
     user = await prisma.user.create({
       data: {
         name: 'Pengguna Demo',
-        email: 'demo@example.com',
-        password: 'hashedpassword', // Di real app ini harus bcrypt.hash
+        email: demoEmail,
+        password: hashedPassword,
       },
     });
-    console.log(`User baru dibuat dengan ID: ${user.id}`);
+    console.log(`User demo dibuat (${demoEmail}) dengan ID: ${user.id}`);
   } else {
-    console.log(`Ditemukan user dengan ID: ${user.id}, menambahkan data ke user ini.`);
+    console.log(`Ditemukan user demo dengan ID: ${user.id}, memperbarui transaksi demo.`);
   }
 
   // 2. Hapus data transaksi lama agar bersih (termasuk yang bahasa Inggris/dolar)

@@ -27,81 +27,102 @@ export const chat = async (req: AuthRequest, res: Response): Promise<void> => {
     const userId = req.userId!;
     const { message, sessionId } = req.body;
 
-    // Get or create chat session
-    let session;
+    // Load existing chat session if sessionId is supplied
+    let existingSession = null;
     if (sessionId) {
-      session = await prisma.chatSession.findFirst({
+      existingSession = await prisma.chatSession.findFirst({
         where: { id: sessionId, userId },
         include: { messages: { orderBy: { createdAt: 'asc' } } },
       });
+      if (!existingSession) {
+        res.status(404).json({
+          success: false,
+          message: 'Sesi percakapan tidak ditemukan.',
+        });
+        return;
+      }
     }
 
-    if (!session) {
-      session = await prisma.chatSession.create({
-        data: {
-          userId,
-          title: message.substring(0, 50),
-        },
-        include: { messages: true },
-      });
-    }
+    // Get user's recent transactions + true all-time totals in parallel
+    const [recentTransactions, groupedTotals] = await Promise.all([
+      prisma.transaction.findMany({
+        where: { userId },
+        orderBy: { date: 'desc' },
+        take: 30,
+      }),
+      prisma.transaction.groupBy({
+        by: ['type'],
+        where: { userId },
+        _sum: { amount: true },
+      }),
+    ]);
 
-    // Get user's transaction data for context
-    const recentTransactions = await prisma.transaction.findMany({
-      where: { userId },
-      orderBy: { date: 'desc' },
-      take: 50,
-    });
+    const totalIncome = groupedTotals.find((g) => g.type === 'INCOME')?._sum.amount ?? 0;
+    const totalExpense = groupedTotals.find((g) => g.type === 'EXPENSE')?._sum.amount ?? 0;
 
-    // Build conversation history, ensuring valid structure
-    const history: { role: 'user' | 'model', content: string }[] = [];
-    session.messages.forEach((msg) => {
+    // Build conversation history, ensuring valid alternating roles starting with 'user'
+    const history: { role: 'user' | 'model'; content: string }[] = [];
+    (existingSession?.messages ?? []).forEach((msg) => {
       const mappedRole = msg.role.toLowerCase() === 'user' ? 'user' : 'model';
-      // Gemini requires alternating roles, so filter out consecutive identical roles just in case
+      if (history.length === 0 && mappedRole === 'model') {
+        return;
+      }
       if (history.length > 0 && history[history.length - 1].role === mappedRole) {
-          history[history.length - 1].content += '\n' + msg.content;
+        history[history.length - 1].content += '\n' + msg.content;
       } else {
-          history.push({ role: mappedRole, content: msg.content });
+        history.push({ role: mappedRole, content: msg.content });
       }
     });
 
-    // Ensure history ends with 'model' if it's not empty, otherwise Gemini startChat might crash when we sendMessage (which is implicitly 'user')
     if (history.length > 0 && history[history.length - 1].role === 'user') {
       history.push({ role: 'model', content: 'Baik, saya mengerti. Ada hal lain yang ingin ditambahkan?' });
     }
 
-    // Get AI response
-    const aiResponse = await chatWithAI(message, history, recentTransactions);
-
-    // Save BOTH messages ONLY if AI succeeds to prevent database pollution
-    await prisma.chatMessage.create({
-      data: {
-        sessionId: session.id,
-        role: 'USER',
-        content: message,
-      },
+    // Get AI response before creating/mutating session records
+    const aiResponse = await chatWithAI(message, history, recentTransactions, {
+      totalIncome,
+      totalExpense,
     });
 
-    await prisma.chatMessage.create({
-      data: {
-        sessionId: session.id,
-        role: 'ASSISTANT',
-        content: aiResponse,
-      },
+    const savedSessionId = await prisma.$transaction(async (tx) => {
+      const targetSessionId = existingSession
+        ? existingSession.id
+        : (
+            await tx.chatSession.create({
+              data: {
+                userId,
+                title: message.substring(0, 50),
+              },
+            })
+          ).id;
+
+      await tx.chatMessage.createMany({
+        data: [
+          {
+            sessionId: targetSessionId,
+            role: 'USER',
+            content: message,
+          },
+          {
+            sessionId: targetSessionId,
+            role: 'ASSISTANT',
+            content: aiResponse,
+          },
+        ],
+      });
+
+      return targetSessionId;
     });
 
     res.json({
       success: true,
       data: {
-        sessionId: session.id,
+        sessionId: savedSessionId,
         message: aiResponse,
       },
     });
   } catch (error: any) {
     console.error('Chat error:', error);
-    try {
-      require('fs').appendFileSync('ai_error_log.txt', new Date().toISOString() + ' ERROR: ' + (error.stack || error.message || String(error)) + '\n\nFull error object: ' + JSON.stringify(error) + '\n\n');
-    } catch (e) {}
 
     const isRateLimit = error?.status === 429 || error?.message?.includes('429');
     const isServiceUnavailable = error?.status === 503 || error?.message?.includes('503');

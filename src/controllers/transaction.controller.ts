@@ -1,43 +1,80 @@
 import { Response } from 'express';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../index';
 import { AuthRequest } from '../middleware/auth';
+
+const ALLOWED_SORT_FIELDS = new Set(['date', 'amount', 'category', 'createdAt']);
+const ALLOWED_TYPES = new Set(['INCOME', 'EXPENSE']);
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+function parseValidDate(value: string | undefined): Date | null {
+  if (!value) return null;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
 
 export const getTransactions = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const userId = req.userId!;
-    const page = (req.query.page as string) || '1';
-    const limit = (req.query.limit as string) || '10';
-    const type = req.query.type as string | undefined;
-    const category = req.query.category as string | undefined;
-    const startDate = req.query.startDate as string | undefined;
-    const endDate = req.query.endDate as string | undefined;
-    const sortBy = (req.query.sortBy as string) || 'date';
-    const sortOrder = (req.query.sortOrder as string) || 'desc';
-
-    const pageNum = parseInt(page);
-    const limitNum = parseInt(limit);
+    const rawPage = Number.parseInt(String(req.query.page ?? '1'), 10);
+    const rawLimit = Number.parseInt(String(req.query.limit ?? '10'), 10);
+    const pageNum = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+    const limitNum = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 100) : 10;
     const skip = (pageNum - 1) * limitNum;
 
+    const type = typeof req.query.type === 'string' ? req.query.type.trim().toUpperCase() : undefined;
+    const category = typeof req.query.category === 'string' ? req.query.category.trim() : undefined;
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
+    const startDateRaw = typeof req.query.startDate === 'string' ? req.query.startDate : undefined;
+    const endDateRaw = typeof req.query.endDate === 'string' ? req.query.endDate : undefined;
+
+    const rawSortBy = typeof req.query.sortBy === 'string' ? req.query.sortBy : 'date';
+    const rawSortOrder = typeof req.query.sortOrder === 'string' ? req.query.sortOrder.toLowerCase() : 'desc';
+    const sortBy = ALLOWED_SORT_FIELDS.has(rawSortBy) ? rawSortBy : 'date';
+    const sortOrder: 'asc' | 'desc' = rawSortOrder === 'asc' ? 'asc' : 'desc';
+
     // Build filter
-    const where: any = { userId };
+    const where: Prisma.TransactionWhereInput = { userId };
 
     if (type) {
-      where.type = type;
+      if (!ALLOWED_TYPES.has(type)) {
+        res.status(400).json({
+          success: false,
+          message: 'Tipe transaksi tidak valid. Gunakan INCOME atau EXPENSE.',
+        });
+        return;
+      }
+      where.type = type as 'INCOME' | 'EXPENSE';
     }
 
     if (category) {
       where.category = category;
     }
 
-    if (startDate || endDate) {
-      where.date = {};
-      if (startDate) where.date.gte = new Date(startDate);
-      if (endDate) where.date.lte = new Date(endDate);
+    if (search) {
+      where.OR = [
+        { description: { contains: search, mode: 'insensitive' } },
+        { category: { contains: search, mode: 'insensitive' } },
+      ];
     }
 
-    // Build sort
-    const orderBy: any = {};
-    orderBy[sortBy] = sortOrder;
+    if (startDateRaw || endDateRaw) {
+      const startDate = parseValidDate(startDateRaw);
+      const endDate = parseValidDate(endDateRaw);
+      if ((startDateRaw && !startDate) || (endDateRaw && !endDate)) {
+        res.status(400).json({
+          success: false,
+          message: 'Format filter tanggal tidak valid.',
+        });
+        return;
+      }
+      where.date = {
+        ...(startDate ? { gte: startDate } : {}),
+        ...(endDate ? { lte: endDate } : {}),
+      };
+    }
+
+    const orderBy: Prisma.TransactionOrderByWithRelationInput = { [sortBy]: sortOrder };
 
     const [transactions, total] = await Promise.all([
       prisma.transaction.findMany({
@@ -212,72 +249,99 @@ export const deleteTransaction = async (req: AuthRequest, res: Response): Promis
 export const getTransactionSummary = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const userId = req.userId!;
-    const month = req.query.month as string | undefined;
-    const year = req.query.year as string | undefined;
+    const monthParam = req.query.month ? Number.parseInt(String(req.query.month), 10) : undefined;
+    const yearParam = req.query.year ? Number.parseInt(String(req.query.year), 10) : undefined;
+
+    if (
+      (monthParam !== undefined && (!Number.isFinite(monthParam) || monthParam < 1 || monthParam > 12)) ||
+      (yearParam !== undefined && (!Number.isFinite(yearParam) || yearParam < 1970 || yearParam > 2100))
+    ) {
+      res.status(400).json({
+        success: false,
+        message: 'Parameter bulan atau tahun tidak valid.',
+      });
+      return;
+    }
 
     const now = new Date();
-    const targetMonth = month ? parseInt(month) - 1 : now.getMonth();
-    const targetYear = year ? parseInt(year) : now.getFullYear();
+    const targetMonth = monthParam !== undefined ? monthParam - 1 : now.getMonth();
+    const targetYear = yearParam !== undefined ? yearParam : now.getFullYear();
 
     const startOfMonth = new Date(targetYear, targetMonth, 1);
     const endOfMonth = new Date(targetYear, targetMonth + 1, 0, 23, 59, 59, 999);
+    const sixMonthsStart = new Date(targetYear, targetMonth - 5, 1);
 
-    const transactions = await prisma.transaction.findMany({
-      where: {
-        userId,
-        date: {
-          gte: startOfMonth,
-          lte: endOfMonth,
+    // Fetch 6-month range in a single query + all-time totals in parallel
+    const [sixMonthTransactions, allTimeTotals] = await Promise.all([
+      prisma.transaction.findMany({
+        where: {
+          userId,
+          date: {
+            gte: sixMonthsStart,
+            lte: endOfMonth,
+          },
         },
-      },
-    });
+        select: {
+          amount: true,
+          type: true,
+          category: true,
+          date: true,
+        },
+      }),
+      prisma.transaction.groupBy({
+        by: ['type'],
+        where: { userId },
+        _sum: { amount: true },
+      }),
+    ]);
 
-    const totalIncome = transactions
+    const currentMonthTxs = sixMonthTransactions.filter(
+      (t) => t.date >= startOfMonth && t.date <= endOfMonth
+    );
+
+    const totalIncome = currentMonthTxs
       .filter((t) => t.type === 'INCOME')
       .reduce((sum, t) => sum + t.amount, 0);
 
-    const totalExpense = transactions
+    const totalExpense = currentMonthTxs
       .filter((t) => t.type === 'EXPENSE')
       .reduce((sum, t) => sum + t.amount, 0);
 
-    const balance = totalIncome - totalExpense;
+    // Overall balance across all recorded transactions
+    const allTimeIncome = allTimeTotals.find((g) => g.type === 'INCOME')?._sum.amount ?? 0;
+    const allTimeExpense = allTimeTotals.find((g) => g.type === 'EXPENSE')?._sum.amount ?? 0;
+    const balance = allTimeIncome - allTimeExpense;
 
-    // Group by category
+    // Group expenses by category for target month
     const categoryBreakdown: Record<string, number> = {};
-    transactions
+    currentMonthTxs
       .filter((t) => t.type === 'EXPENSE')
       .forEach((t) => {
         categoryBreakdown[t.category] = (categoryBreakdown[t.category] || 0) + t.amount;
       });
 
-    // Monthly trend (last 6 months)
-    const monthlyTrend = [];
+    // Build 6-month trend buckets in memory
+    const trendBuckets = new Map<string, { month: string; year: number; income: number; expense: number }>();
     for (let i = 5; i >= 0; i--) {
-      const trendDate = new Date(targetYear, targetMonth - i, 1);
-      const trendEnd = new Date(trendDate.getFullYear(), trendDate.getMonth() + 1, 0, 23, 59, 59, 999);
-
-      const monthTransactions = await prisma.transaction.findMany({
-        where: {
-          userId,
-          date: { gte: trendDate, lte: trendEnd },
-        },
+      const d = new Date(targetYear, targetMonth - i, 1);
+      const key = `${d.getFullYear()}-${d.getMonth()}`;
+      trendBuckets.set(key, {
+        month: MONTH_NAMES[d.getMonth()],
+        year: d.getFullYear(),
+        income: 0,
+        expense: 0,
       });
+    }
 
-      const income = monthTransactions
-        .filter((t) => t.type === 'INCOME')
-        .reduce((sum, t) => sum + t.amount, 0);
-      const expense = monthTransactions
-        .filter((t) => t.type === 'EXPENSE')
-        .reduce((sum, t) => sum + t.amount, 0);
-
-      const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-
-      monthlyTrend.push({
-        month: monthNames[trendDate.getMonth()],
-        year: trendDate.getFullYear(),
-        income,
-        expense,
-      });
+    for (const tx of sixMonthTransactions) {
+      const key = `${tx.date.getFullYear()}-${tx.date.getMonth()}`;
+      const bucket = trendBuckets.get(key);
+      if (!bucket) continue;
+      if (tx.type === 'INCOME') {
+        bucket.income += tx.amount;
+      } else {
+        bucket.expense += tx.amount;
+      }
     }
 
     res.json({
@@ -287,8 +351,8 @@ export const getTransactionSummary = async (req: AuthRequest, res: Response): Pr
         totalExpense,
         balance,
         categoryBreakdown,
-        monthlyTrend,
-        transactionCount: transactions.length,
+        monthlyTrend: Array.from(trendBuckets.values()),
+        transactionCount: currentMonthTxs.length,
       },
     });
   } catch (error) {

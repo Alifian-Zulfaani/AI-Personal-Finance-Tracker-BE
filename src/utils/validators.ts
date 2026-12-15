@@ -1,13 +1,33 @@
 import { z } from 'zod';
 
+const normalizedEmailSchema = z
+  .string({ required_error: 'Email wajib diisi' })
+  .trim()
+  .toLowerCase()
+  .email('Format email tidak valid');
+
+const optionalValidDateSchema = z
+  .string()
+  .optional()
+  .refine(
+    (val) => {
+      if (!val || val.trim() === '') return true;
+      return !Number.isNaN(new Date(val).getTime());
+    },
+    { message: 'Format tanggal tidak valid' }
+  )
+  .transform((val) => {
+    if (!val || val.trim() === '') return undefined;
+    return new Date(val);
+  });
+
 export const registerSchema = z.object({
   name: z
     .string({ required_error: 'Nama wajib diisi' })
+    .trim()
     .min(2, 'Nama minimal 2 karakter')
     .max(100, 'Nama maksimal 100 karakter'),
-  email: z
-    .string({ required_error: 'Email wajib diisi' })
-    .email('Format email tidak valid'),
+  email: normalizedEmailSchema,
   password: z
     .string({ required_error: 'Password wajib diisi' })
     .min(6, 'Password minimal 6 karakter')
@@ -15,9 +35,7 @@ export const registerSchema = z.object({
 });
 
 export const loginSchema = z.object({
-  email: z
-    .string({ required_error: 'Email wajib diisi' })
-    .email('Format email tidak valid'),
+  email: normalizedEmailSchema,
   password: z
     .string({ required_error: 'Password wajib diisi' })
     .min(1, 'Password wajib diisi'),
@@ -30,30 +48,36 @@ export const transactionSchema = z.object({
   }),
   category: z
     .string({ required_error: 'Kategori wajib diisi' })
-    .min(1, 'Kategori wajib diisi'),
+    .trim()
+    .min(1, 'Kategori wajib diisi')
+    .max(60, 'Kategori maksimal 60 karakter'),
   amount: z
-    .number({ required_error: 'Jumlah wajib diisi' })
+    .number({ required_error: 'Jumlah wajib diisi', invalid_type_error: 'Jumlah harus berupa angka' })
+    .finite('Jumlah tidak valid')
     .positive('Jumlah harus lebih dari 0'),
   description: z
     .string({ required_error: 'Deskripsi wajib diisi' })
-    .min(1, 'Deskripsi wajib diisi'),
-  date: z
-    .string()
-    .optional()
-    .transform((val) => (val ? new Date(val) : new Date())),
+    .trim()
+    .min(1, 'Deskripsi wajib diisi')
+    .max(255, 'Deskripsi maksimal 255 karakter'),
+  date: optionalValidDateSchema,
 });
 
 export const chatMessageSchema = z.object({
   message: z
     .string({ required_error: 'Pesan wajib diisi' })
-    .min(1, 'Pesan tidak boleh kosong'),
-  sessionId: z.string().optional(),
+    .trim()
+    .min(1, 'Pesan tidak boleh kosong')
+    .max(4000, 'Pesan maksimal 4000 karakter'),
+  sessionId: z.string().trim().min(1).optional(),
 });
 
 export const categorizeSchema = z.object({
   description: z
     .string({ required_error: 'Deskripsi wajib diisi' })
-    .min(1, 'Deskripsi tidak boleh kosong'),
+    .trim()
+    .min(1, 'Deskripsi tidak boleh kosong')
+    .max(255, 'Deskripsi maksimal 255 karakter'),
 });
 
 export type RegisterInput = z.infer<typeof registerSchema>;

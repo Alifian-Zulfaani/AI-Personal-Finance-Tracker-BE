@@ -4,13 +4,27 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '../index';
 import { AuthRequest } from '../middleware/auth';
 
+function signAuthToken(userId: string): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error('JWT_SECRET is not defined');
+  }
+
+  return jwt.sign(
+    { userId },
+    secret,
+    { expiresIn: (process.env.JWT_EXPIRES_IN || '3d') as jwt.SignOptions['expiresIn'] }
+  );
+}
+
 export const register = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { name, email, password } = req.body;
+    const { name, password } = req.body;
+    const email = String(req.body.email).trim().toLowerCase();
 
-    // Check if user already exists
-    const existingUser = await prisma.user.findUnique({
-      where: { email },
+    // Check if user already exists (case-insensitive)
+    const existingUser = await prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } },
     });
 
     if (existingUser) {
@@ -40,12 +54,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       },
     });
 
-    // Generate JWT
-    const token = jwt.sign(
-      { userId: user.id },
-      process.env.JWT_SECRET!,
-      { expiresIn: (process.env.JWT_EXPIRES_IN || '3d') as string & jwt.SignOptions['expiresIn'] }
-    );
+    const token = signAuthToken(user.id);
 
     res.status(201).json({
       success: true,
@@ -66,11 +75,12 @@ export const register = async (req: Request, res: Response): Promise<void> => {
 
 export const login = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { email, password } = req.body;
+    const { password } = req.body;
+    const email = String(req.body.email).trim().toLowerCase();
 
-    // Find user
-    const user = await prisma.user.findUnique({
-      where: { email },
+    // Find user (case-insensitive to support any previously registered casing)
+    const user = await prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } },
     });
 
     if (!user) {
@@ -92,12 +102,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // Generate JWT
-    const token = jwt.sign(
-      { userId: user.id },
-      process.env.JWT_SECRET!,
-      { expiresIn: (process.env.JWT_EXPIRES_IN || '7d') as string & jwt.SignOptions['expiresIn'] }
-    );
+    const token = signAuthToken(user.id);
 
     res.json({
       success: true,

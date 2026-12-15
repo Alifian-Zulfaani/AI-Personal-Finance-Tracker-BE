@@ -59,14 +59,18 @@ interface Transaction {
   date: Date;
 }
 
+interface FinancialTotals {
+  totalIncome: number;
+  totalExpense: number;
+}
+
 export async function chatWithAI(
   userMessage: string,
   history: ChatMessage[],
-  transactions: Transaction[]
+  transactions: Transaction[],
+  totals?: FinancialTotals
 ): Promise<string> {
   try {
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
-
     // Format transaction data for context
     const txSummary = transactions.length > 0
       ? transactions.slice(0, 30).map((t) => {
@@ -80,17 +84,17 @@ export async function chatWithAI(
         }).join('\n')
       : 'Belum ada data transaksi.';
 
-    const totalIncome = transactions
-      .filter((t) => t.type === 'INCOME')
-      .reduce((sum, t) => sum + t.amount, 0);
-    const totalExpense = transactions
-      .filter((t) => t.type === 'EXPENSE')
-      .reduce((sum, t) => sum + t.amount, 0);
+    const totalIncome = totals
+      ? totals.totalIncome
+      : transactions.filter((t) => t.type === 'INCOME').reduce((sum, t) => sum + t.amount, 0);
+    const totalExpense = totals
+      ? totals.totalExpense
+      : transactions.filter((t) => t.type === 'EXPENSE').reduce((sum, t) => sum + t.amount, 0);
 
     const systemPrompt = `Anda adalah asisten keuangan pribadi yang ramah dari Indonesia. Nama Anda adalah "FinAI".
 Anda memiliki akses ke data transaksi pengguna. Berikan saran yang praktis, rapi, dan menggunakan bahasa Indonesia yang baik.
 
-Ringkasan Keuangan Pengguna:
+Ringkasan Keuangan Pengguna (Keseluruhan):
 - Total Pemasukan: Rp ${totalIncome.toLocaleString('id-ID')}
 - Total Pengeluaran: Rp ${totalExpense.toLocaleString('id-ID')}
 - Saldo: Rp ${(totalIncome - totalExpense).toLocaleString('id-ID')}
@@ -106,24 +110,19 @@ Aturan:
 5. Gunakan emoji sesekali agar percakapan lebih menarik
 6. Jika pengguna bertanya tentang data spesifik, rujuk ke data transaksi yang tersedia`;
 
-    // Build chat history for Gemini
+    const model = genAI.getGenerativeModel({
+      model: 'gemini-2.5-flash',
+      systemInstruction: systemPrompt,
+    });
+
+    // Build chat history for Gemini (must start with 'user' if non-empty)
     const chatHistory = history.map((msg) => ({
       role: msg.role === 'user' ? 'user' as const : 'model' as const,
       parts: [{ text: msg.content }],
     }));
 
     const chat = model.startChat({
-      history: [
-        {
-          role: 'user',
-          parts: [{ text: 'Sistem: ' + systemPrompt }],
-        },
-        {
-          role: 'model',
-          parts: [{ text: 'Halo! 👋 Saya FinAI, asisten keuangan pribadi Anda. Saya siap membantu menganalisis keuangan dan memberikan saran yang bermanfaat. Ada yang bisa saya bantu hari ini?' }],
-        },
-        ...chatHistory,
-      ],
+      history: chatHistory,
     });
 
     const result = await chat.sendMessage(userMessage);
