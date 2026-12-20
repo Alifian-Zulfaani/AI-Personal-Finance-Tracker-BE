@@ -1,145 +1,139 @@
-# 🚀 FinAI - AI Personal Finance Tracker (Backend API)
+# 🚀 FinTracker — AI Personal Finance Tracker (Backend API)
 
-Selamat datang di repositori Backend API untuk **FinAI - AI Personal Finance Tracker**. Server ini dibangun menggunakan **Node.js**, **Express.js**, dan **TypeScript**, serta memanfaatkan **Prisma ORM** dengan database **PostgreSQL** (Supabase). Untuk fitur kecerdasan buatan (AI), project ini diintegrasikan langsung dengan **Google Gemini API (Gemini 2.5 Flash)** guna melakukan kategorisasi otomatis dan menyediakan chatbot asisten keuangan personal yang cerdas.
+Repositori Backend API untuk **FinTracker**. Server ini dibangun menggunakan **Node.js**, **Express.js**, dan **TypeScript**, memanfaatkan **Prisma ORM** dengan database **PostgreSQL (Supabase)**, serta terintegrasi dengan **Google Gemini API** untuk kategorisasi transaksi otomatis dan asisten keuangan personal **FinAI**.
 
 ---
 
 ## 🛠️ Tech Stack & Library Utama
 
-Backend ini menggunakan teknologi modern untuk menjamin performa, keamanan, dan kemudahan pengembangan:
-
 *   **Runtime & Language:** Node.js & TypeScript
-*   **Web Framework:** Express.js
-*   **Database & ORM:** PostgreSQL (Supabase) & Prisma ORM
-*   **AI Integration:** `@google/generative-ai` (Gemini 2.5 Flash)
-*   **Validation:** Zod (Request Schema Validation)
-*   **Security & Auth:** JSON Web Tokens (JWT) & bcryptjs (Password Hashing)
+*   **Web Framework:** Express.js (mendukung server lokal & Vercel Serverless Functions)
+*   **Database & ORM:** PostgreSQL (Supabase PgBouncer) & Prisma ORM
+*   **AI Integration:** `@google/generative-ai` (`gemini-4-hydrogen` & `gemini-3.5-flash-lite` dengan fallback otomatis)
+*   **Validation:** Zod (request body & query validation)
+*   **Security & Auth:** JWT (`jsonwebtoken`), `bcryptjs`, HTTP security headers, dan rate limiting in-memory
 *   **Development Tools:** `tsx` (TypeScript Execute & Watcher)
 
 ---
 
 ## ✨ Fitur Utama
 
-1.  **Sistem Autentikasi (JWT):** Registrasi, login, dan manajemen sesi pengguna yang aman menggunakan JWT token.
-2.  **Manajemen Transaksi (CRUD):** Pencatatan pemasukan (`INCOME`) dan pengeluaran (`EXPENSE`) lengkap dengan deskripsi, kategori, jumlah, dan tanggal transaksi.
-3.  **Kategorisasi Otomatis Berbasis AI:** Menggunakan Gemini AI untuk menganalisis deskripsi transaksi secara real-time dan secara otomatis memetakan transaksi ke kategori yang paling sesuai (seperti *Makanan & Minuman*, *Transportasi*, *Investasi*, dll).
-4.  **FinAI Chatbot (Asisten Keuangan):** Chatbot interaktif yang menganalisis riwayat transaksi terbaru pengguna, menghitung saldo aktif (pemasukan vs pengeluaran), dan memberikan saran keuangan personal serta praktis yang disesuaikan dengan pola pengeluaran pengguna.
-5.  **Dashboard Summary:** Menghitung total pemasukan, pengeluaran, saldo bersih, serta visualisasi pengeluaran berdasarkan kategori untuk dikonsumsi oleh aplikasi frontend.
+1.  **Autentikasi JWT:** Registrasi, login (email case-insensitive), dan ambil profil pengguna dengan password ter-hash `bcryptjs` (salt rounds `12`).
+2.  **Manajemen Transaksi (CRUD) & Pencarian:** Pencatatan `INCOME` / `EXPENSE` lengkap dengan pagination, filter tipe, filter kategori, filter rentang tanggal, sorting aman (whitelist), serta pencarian `search` di database.
+3.  **Dashboard Summary Efisien:** Mengambil ringkasan bulanan (`totalIncome`, `totalExpense`, `categoryBreakdown`), saldo keseluruhan (`balance`), dan tren 6 bulan terakhir dalam query paralel.
+4.  **Kategorisasi Otomatis AI:** Memetakan deskripsi transaksi ke kategori resmi Indonesia menggunakan `gemini-3.5-flash-lite` (fallback ke `gemini-flash-latest`).
+5.  **FinAI Assistant (Chat + Manajemen Riwayat):** Asisten keuangan kontekstual berbasis `gemini-4-hydrogen` (fallback otomatis ke `gemini-3.5-flash-lite` / `gemini-flash-latest`), dilengkapi endpoint untuk melihat, menghapus satu sesi, maupun menghapus seluruh riwayat chat.
+6.  **Keamanan API:** Security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), nonaktif `X-Powered-By`, batas ukuran payload JSON (`1mb`), CORS multi-origin, dan rate limiter pada endpoint auth & AI.
 
 ---
 
 ## 📋 Daftar API Endpoints
 
-Semua endpoint API diawali dengan `/api`. Endpoint dengan tanda gembok (🔒) membutuhkan header `Authorization: Bearer <token_jwt>`.
+Semua endpoint bisnis berada di bawah prefix `/api`. Endpoint dengan ikon 🔒 wajib menyertakan header `Authorization: Bearer <token_jwt>`.
+
+### ❤️ Health Check
+
+| Metode | Endpoint | Auth | Deskripsi |
+| :--- | :--- | :---: | :--- |
+| `GET` | `/` | Bebas | Status dasar API |
+| `GET` | `/api/health` | Bebas | Health check server & timestamp |
 
 ### 🔑 Autentikasi (`/api/auth`)
 
 | Metode | Endpoint | Auth | Deskripsi |
 | :--- | :--- | :---: | :--- |
-| `POST` | `/api/auth/register` | Bebas | Mendaftarkan pengguna baru (Name, Email, Password) |
-| `POST` | `/api/auth/login` | Bebas | Login ke aplikasi dan mendapatkan token JWT |
-| `GET` | `/api/auth/profile` | 🔒 JWT | Mengambil profil pengguna yang sedang login |
+| `POST` | `/api/auth/register` | Bebas | Registrasi akun baru (`name`, `email`, `password`) |
+| `POST` | `/api/auth/login` | Bebas | Login & mendapatkan token JWT |
+| `GET` | `/api/auth/profile` | 🔒 JWT | Mengambil profil pengguna aktif |
 
 ### 💰 Transaksi (`/api/transactions`)
 
 | Metode | Endpoint | Auth | Deskripsi |
 | :--- | :--- | :---: | :--- |
-| `GET` | `/api/transactions/summary` | 🔒 JWT | Mengambil ringkasan keuangan (Total Income, Expense, Balance) |
-| `GET` | `/api/transactions/categories` | 🔒 JWT | Mengambil daftar kategori transaksi yang tersedia |
-| `GET` | `/api/transactions` | 🔒 JWT | Mengambil daftar semua transaksi pengguna |
-| `GET` | `/api/transactions/:id` | 🔒 JWT | Mengambil detail transaksi berdasarkan ID |
+| `GET` | `/api/transactions/summary` | 🔒 JWT | Ringkasan bulanan, saldo total, dan tren 6 bulan |
+| `GET` | `/api/transactions/categories` | 🔒 JWT | Daftar kategori default + kategori milik pengguna |
+| `GET` | `/api/transactions` | 🔒 JWT | Daftar transaksi (mendukung `page`, `limit`, `type`, `category`, `search`, `startDate`, `endDate`, `sortBy`, `sortOrder`) |
+| `GET` | `/api/transactions/:id` | 🔒 JWT | Detail transaksi berdasarkan ID |
 | `POST` | `/api/transactions` | 🔒 JWT | Membuat transaksi baru |
-| `PUT` | `/api/transactions/:id` | 🔒 JWT | Memperbarui data transaksi |
+| `PUT` | `/api/transactions/:id` | 🔒 JWT | Memperbarui transaksi |
 | `DELETE` | `/api/transactions/:id` | 🔒 JWT | Menghapus transaksi |
 
 ### 🤖 Kecerdasan Buatan / AI (`/api/ai`)
 
 | Metode | Endpoint | Auth | Deskripsi |
 | :--- | :--- | :---: | :--- |
-| `POST` | `/api/ai/categorize` | 🔒 JWT | Menganalisis deskripsi transaksi untuk memprediksi kategori secara otomatis |
-| `POST` | `/api/ai/chat` | 🔒 JWT | Mengirim pesan ke asisten FinAI (mengirimkan riwayat transaksi untuk analisis kontekstual) |
-| `GET` | `/api/ai/chat/sessions` | 🔒 JWT | Mengambil daftar riwayat sesi obrolan dengan FinAI |
-| `GET` | `/api/ai/chat/sessions/:sessionId` | 🔒 JWT | Mengambil pesan obrolan dalam sesi tertentu |
+| `POST` | `/api/ai/categorize` | 🔒 JWT | Prediksi kategori otomatis dari deskripsi transaksi |
+| `POST` | `/api/ai/chat` | 🔒 JWT | Mengirim pesan ke FinAI dengan konteks saldo & 30 transaksi terbaru |
+| `GET` | `/api/ai/chat/sessions` | 🔒 JWT | Mengambil daftar riwayat sesi percakapan |
+| `DELETE` | `/api/ai/chat/sessions` | 🔒 JWT | Menghapus seluruh riwayat percakapan milik pengguna |
+| `GET` | `/api/ai/chat/sessions/:sessionId` | 🔒 JWT | Mengambil isi pesan dalam satu sesi |
+| `DELETE` | `/api/ai/chat/sessions/:sessionId` | 🔒 JWT | Menghapus satu sesi percakapan beserta seluruh pesannya |
 
 ---
 
 ## ⚙️ Persyaratan Sistem (Prerequisites)
 
-Sebelum menjalankan aplikasi, pastikan Anda telah menginstal:
 *   [Node.js](https://nodejs.org/) (versi 18 ke atas)
-*   NPM (bawaan dari Node.js) atau Yarn
-*   Database PostgreSQL (disarankan menggunakan Supabase gratis)
-*   **Google Gemini API Key** (dapat diperoleh secara gratis melalui [Google AI Studio](https://aistudio.google.com/))
+*   Database PostgreSQL (disarankan Supabase dengan Transaction Pooler `6543` & Direct `5432`)
+*   **Google Gemini API Key** dari [Google AI Studio](https://aistudio.google.com/)
 
 ---
 
-## 🚀 Panduan Instalasi & Konfigurasi
+## 🚀 Panduan Instalasi & Menjalankan Lokal
 
-1.  **Pindah ke direktori server:**
+1.  **Pindah ke direktori server & install dependencies:**
     ```bash
     cd server
-    ```
-
-2.  **Instalasi dependencies:**
-    ```bash
     npm install
     ```
 
-3.  **Konfigurasi Environment Variables:**
-    Buat file `.env` di root direktori `/server` (atau edit file yang sudah ada), kemudian sesuaikan isinya:
+2.  **Konfigurasi Environment Variables:**
+    Salin `.env.example` menjadi `.env` lalu isi nilainya:
     ```env
-    # Database (Contoh menggunakan Supabase)
-    DATABASE_URL="postgresql://username:password@host:6543/postgres?pgbouncer=true"
-    DIRECT_URL="postgresql://username:password@host:5432/postgres"
+    # Database (Supabase)
+    DATABASE_URL="postgresql://postgres.<ref>:<password>@aws-1-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true"
+    DIRECT_URL="postgresql://postgres.<ref>:<password>@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres"
 
-    # JWT Authentication
-    JWT_SECRET="isi-dengan-kunci-rahasia-jwt-anda"
-    JWT_EXPIRES_IN="7d"
+    # Auth JWT
+    JWT_SECRET="isi-dengan-kunci-rahasia-jwt-minimal-32-karakter"
+    JWT_EXPIRES_IN="3d"
 
-    # Server Configuration
+    # Server
     PORT=5000
     NODE_ENV=development
 
-    # Google Gemini AI API Key
+    # Google Gemini AI
     GEMINI_API_KEY="AIzaSy..."
+    # Opsional: override model Gemini
+    GEMINI_CHAT_MODEL="gemini-4-hydrogen"
+    GEMINI_CHAT_FALLBACK_MODEL="gemini-3.5-flash-lite"
+    GEMINI_CATEGORIZE_MODEL="gemini-3.5-flash-lite"
 
-    # Client URL (Untuk CORS)
+    # CORS (bisa dipisah koma jika lebih dari satu origin)
     CLIENT_URL="http://localhost:3000"
     ```
 
-4.  **Database Migration & Setup:**
-    Buat skema tabel database berdasarkan skema Prisma:
+3.  **Sinkronisasi Schema & Generate Prisma Client:**
     ```bash
     npm run db:generate
     npm run db:push
     ```
 
-5.  **Seeding Database (Opsional):**
-    Jalankan perintah berikut untuk mengisi database dengan user demo (`demo@example.com`) dan data transaksi dummy berformat Rupiah/Indonesia:
+4.  **Seeding Database (Opsional):**
+    Membuat akun demo (`demo@example.com` / `demo1234`) beserta transaksi dummy berformat Rupiah:
     ```bash
     npx prisma db seed
     ```
 
----
+5.  **Menjalankan Server:**
+    ```bash
+    # Mode development
+    npm run dev
 
-## 🏃 Memulai Menjalankan Server
-
-### Mode Pengembangan (Development)
-Jalankan server dengan watcher otomatis (`tsx`) yang mendeteksi perubahan file secara instan:
-```bash
-npm run dev
-```
-Server akan berjalan di: **`http://localhost:5000`**
-
-### Mode Produksi (Production)
-Untuk menjalankan server di lingkungan production, lakukan build TypeScript terlebih dahulu:
-```bash
-# 1. Compile TypeScript ke JavaScript
-npm run build
-
-# 2. Jalankan aplikasi hasil build
-npm run start
-```
+    # Mode production lokal
+    npm run build
+    npm run start
+    ```
 
 ---
 
@@ -147,33 +141,30 @@ npm run start
 
 ```text
 server/
+├── api/
+│   └── index.ts              # Entrypoint serverless Express untuk Vercel Functions
 ├── prisma/
-│   ├── schema.prisma   # Skema database (User, Transaction, ChatSession, dll)
-│   └── seed.ts         # Data transaksi dummy berbahasa Indonesia
+│   ├── schema.prisma         # Skema database (User, Transaction, AiInsight, ChatSession, ChatMessage)
+│   └── seed.ts               # Seeder user demo & transaksi Rupiah
 ├── src/
-│   ├── controllers/    # Handler logika dari masing-masing endpoint
-│   │   ├── ai.controller.ts
-│   │   ├── auth.controller.ts
-│   │   └── transaction.controller.ts
-│   ├── middleware/     # Middleware Express (Autentikasi JWT & validasi schema)
-│   │   ├── auth.ts
-│   │   └── validate.ts
-│   ├── routes/         # Definisi router API Express
-│   │   ├── ai.routes.ts
-│   │   ├── auth.routes.ts
-│   │   └── transaction.routes.ts
-│   ├── services/       # Logika bisnis inti & Integrasi Gemini API (aiService.ts)
-│   ├── utils/          # Fungsi utility & skema Zod (validators.ts)
-│   └── index.ts        # Entry point utama server
-├── .env                # File konfigurasi lingkungan (sensitif)
-├── tsconfig.json       # Konfigurasi TypeScript compiler
-└── package.json        # Dependencies dan script build server
+│   ├── controllers/          # Handler endpoint (ai, auth, transaction)
+│   ├── middleware/           # auth.ts, security.ts, validate.ts
+│   ├── routes/               # Router Express (ai, auth, transaction)
+│   ├── services/             # Integrasi Gemini AI dengan fallback model (aiService.ts)
+│   ├── utils/                # Skema validasi Zod (validators.ts)
+│   └── index.ts              # Konfigurasi app Express, CORS, Prisma singleton, & server startup
+├── .env.example              # Template environment variables
+├── tsconfig.json             # Konfigurasi TypeScript
+├── vercel.json               # Konfigurasi rewrite & maxDuration Vercel (60s)
+└── package.json              # Dependencies & scripts (`postinstall` & `build` menjalankan `prisma generate`)
 ```
 
 ---
 
-## 🧠 Integrasi Gemini AI
+## ☁️ Deploy ke Vercel
 
-Project ini mengintegrasikan Gemini AI secara cerdas dengan dua fungsi utama:
-1.  **`categorizeTx`:** Memanfaatkan Gemini (`gemini-2.5-flash`) untuk mencocokkan kata kunci dalam deskripsi pembayaran (seperti "nasi padang", "gojek", atau "token PLN") dengan salah satu kategori resmi.
-2.  **`chatWithAI`:** Mengirimkan ringkasan total pemasukan, pengeluaran, saldo, serta 30 riwayat transaksi terakhir sebagai *system context* (FinAI) kepada model Gemini. Hal ini memungkinkan asisten AI memberikan saran yang sangat personal sesuai dengan kondisi keuangan nyata dari pengguna tersebut tanpa melupakan riwayat obrolan (chat history).
+1. Import repository `server` sebagai project tersendiri di Vercel.
+2. Masukkan seluruh Environment Variables dari `.env.example` di Vercel Dashboard:
+   *   `NODE_ENV=production`
+   *   `CLIENT_URL` diisi domain Vercel Frontend (contoh: `https://nama-fe.vercel.app`, tanpa trailing slash).
+3. `vercel.json` dan `api/index.ts` otomatis mengarahkan seluruh request ke aplikasi Express (`export default app`), sementara `postinstall` dan `build` menjalankan `prisma generate`.
