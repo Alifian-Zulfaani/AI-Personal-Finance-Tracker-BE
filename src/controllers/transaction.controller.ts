@@ -13,6 +13,18 @@ function parseValidDate(value: string | undefined): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
+function toLocalDateKey(date: Date, tzOffsetMinutes: number): string {
+  const localMs = date.getTime() - tzOffsetMinutes * 60_000;
+  return new Date(localMs).toISOString().slice(0, 10);
+}
+
+function getUtcRangeForLocalDateKey(dateKey: string, tzOffsetMinutes: number): { gte: Date; lte: Date } {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const startUtcMs = Date.UTC(year, month - 1, day, 0, 0, 0, 0) + tzOffsetMinutes * 60_000;
+  const endUtcMs = Date.UTC(year, month - 1, day, 23, 59, 59, 999) + tzOffsetMinutes * 60_000;
+  return { gte: new Date(startUtcMs), lte: new Date(endUtcMs) };
+}
+
 export const getTransactions = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const userId = req.userId!;
@@ -32,6 +44,12 @@ export const getTransactions = async (req: AuthRequest, res: Response): Promise<
     const rawSortOrder = typeof req.query.sortOrder === 'string' ? req.query.sortOrder.toLowerCase() : 'desc';
     const sortBy = ALLOWED_SORT_FIELDS.has(rawSortBy) ? rawSortBy : 'date';
     const sortOrder: 'asc' | 'desc' = rawSortOrder === 'asc' ? 'asc' : 'desc';
+
+    const rawTzOffset = Number.parseInt(String(req.query.tzOffset ?? '0'), 10);
+    const tzOffset =
+      Number.isFinite(rawTzOffset) && rawTzOffset >= -840 && rawTzOffset <= 840
+        ? rawTzOffset
+        : 0;
 
     // Build filter
     const where: Prisma.TransactionWhereInput = { userId };
@@ -86,10 +104,44 @@ export const getTransactions = async (req: AuthRequest, res: Response): Promise<
       prisma.transaction.count({ where }),
     ]);
 
+    // Compute accurate per-day totals for all dates present on the current page
+    const dailyTotals: Record<string, { income: number; expense: number; count: number }> = {};
+    if (transactions.length > 0) {
+      const dateKeys = [...new Set(transactions.map((tx) => toLocalDateKey(tx.date, tzOffset)))];
+      const dayRangeConditions = dateKeys.map((key) => ({
+        date: getUtcRangeForLocalDateKey(key, tzOffset),
+      }));
+
+      const dayTransactions = await prisma.transaction.findMany({
+        where: {
+          AND: [where, { OR: dayRangeConditions }],
+        },
+        select: {
+          date: true,
+          type: true,
+          amount: true,
+        },
+      });
+
+      for (const tx of dayTransactions) {
+        const key = toLocalDateKey(tx.date, tzOffset);
+        if (!dailyTotals[key]) {
+          dailyTotals[key] = { income: 0, expense: 0, count: 0 };
+        }
+        dailyTotals[key].count += 1;
+        if (tx.type === 'INCOME') {
+          dailyTotals[key].income += tx.amount;
+        } else {
+          dailyTotals[key].expense += tx.amount;
+        }
+      }
+    }
+
     res.json({
       success: true,
       data: {
         transactions,
+        dailyTotals,
         pagination: {
           page: pageNum,
           limit: limitNum,
