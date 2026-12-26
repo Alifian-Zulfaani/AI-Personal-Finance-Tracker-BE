@@ -50,6 +50,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
         id: true,
         name: true,
         email: true,
+        avatarUrl: true,
         createdAt: true,
       },
     });
@@ -112,6 +113,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
           id: user.id,
           name: user.name,
           email: user.email,
+          avatarUrl: user.avatarUrl,
           createdAt: user.createdAt,
         },
         token,
@@ -134,6 +136,7 @@ export const getProfile = async (req: AuthRequest, res: Response): Promise<void>
         id: true,
         name: true,
         email: true,
+        avatarUrl: true,
         createdAt: true,
       },
     });
@@ -155,6 +158,46 @@ export const getProfile = async (req: AuthRequest, res: Response): Promise<void>
     res.status(500).json({
       success: false,
       message: 'Terjadi kesalahan saat mengambil profil.',
+    });
+  }
+};
+
+export const updateProfile = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.userId!;
+    const { name, avatarUrl } = req.body as {
+      name?: string;
+      avatarUrl?: string | null;
+    };
+
+    const user = await prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(name !== undefined ? { name } : {}),
+        ...(avatarUrl !== undefined ? { avatarUrl } : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        avatarUrl: true,
+        createdAt: true,
+      },
+    });
+
+    res.json({
+      success: true,
+      message:
+        avatarUrl === null
+          ? 'Foto profil berhasil dihapus.'
+          : 'Profil berhasil diperbarui!',
+      data: { user },
+    });
+  } catch (error) {
+    console.error('Update profile error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Terjadi kesalahan saat memperbarui profil.',
     });
   }
 };

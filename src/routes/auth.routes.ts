@@ -1,9 +1,9 @@
 import { Router } from 'express';
-import { register, login, getProfile } from '../controllers/auth.controller';
+import { register, login, getProfile, updateProfile } from '../controllers/auth.controller';
 import { authenticate } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { createRateLimiter } from '../middleware/security';
-import { registerSchema, loginSchema } from '../utils/validators';
+import { registerSchema, loginSchema, updateProfileSchema } from '../utils/validators';
 
 const router = Router();
 
@@ -21,5 +21,8 @@ router.post('/login', authLimiter, validate(loginSchema), login);
 
 // GET /api/auth/profile
 router.get('/profile', authenticate, getProfile);
+
+// PATCH /api/auth/profile
+router.patch('/profile', authenticate, validate(updateProfileSchema), updateProfile);
 
 export default router;

@@ -80,6 +80,34 @@ export const categorizeSchema = z.object({
     .max(255, 'Deskripsi maksimal 255 karakter'),
 });
 
+const AVATAR_DATA_URL_REGEX = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export const updateProfileSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, 'Nama minimal 2 karakter')
+      .max(100, 'Nama maksimal 100 karakter')
+      .optional(),
+    avatarUrl: z
+      .union([
+        z.null(),
+        z
+          .string()
+          .max(350_000, 'Ukuran foto profil terlalu besar (maksimal ~250KB)')
+          .regex(
+            AVATAR_DATA_URL_REGEX,
+            'Format foto harus berupa JPG, PNG, atau WebP'
+          ),
+      ])
+      .optional(),
+  })
+  .refine(
+    (data) => data.name !== undefined || data.avatarUrl !== undefined,
+    { message: 'Minimal satu data profil harus diperbarui' }
+  );
+
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type TransactionInput = z.infer<typeof transactionSchema>;
